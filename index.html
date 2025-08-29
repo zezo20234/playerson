@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Players — Online / Last seen</title>
+  <style>
+    body{font-family:Inter,system-ui,Arial;padding:24px;background:#f4f7fb;color:#222}
+    h1{margin-bottom:8px}
+    .list{max-width:720px;margin-top:16px}
+    .row{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-radius:10px;background:#fff;border:1px solid #e6e9ef;margin-bottom:10px;box-shadow:0 6px 18px rgba(20,30,70,0.04)}
+    .left{display:flex;align-items:center;gap:12px}
+    .dot{width:12px;height:12px;border-radius:50%}
+    .dot.green{background:#1eb980}
+    .dot.gray{background:#bfc7d7}
+    .name{font-weight:700}
+    .meta{font-size:0.9rem;color:#556}
+    .now{color:#1eb980;font-weight:700}
+    .controls{margin-top:12px}
+    button{padding:8px 12px;border-radius:8px;border:0;background:#376ef0;color:white;cursor:pointer}
+    small{display:block;margin-top:6px;color:#667}
+  </style>
+</head>
+<body>
+  <h1>Players — Online / Last seen</h1>
+  <p>Realtime presence using your project's Realtime Database. If a player is online you'll see <strong>now</strong>. Otherwise we show their last-seen timestamp (if available).</p>
+
+  <div class="list" id="playersList"></div>
+  <div class="controls">
+    <button id="refreshBtn">Refresh timestamps</button>
+    <small>Note: this UI expects presence entries at <code>presence/{username}</code> and last-seen timestamps at <code>lastSeen/{username}</code> or <code>users/{username}/lastActive</code>.</small>
+  </div>
+
+  <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-database-compat.js"></script>
+  <script>
+    // --- paste your firebaseConfig (same as your main app) ---
+    const firebaseConfig = {
+      apiKey: "AIzaSyDclp6rqCZRVreOzTcxv840mXcl6nDKAv8",
+      authDomain: "pack-f76c3.firebaseapp.com",
+      databaseURL: "https://pack-f76c3-default-rtdb.firebaseio.com/",
+      projectId: "pack-f76c3",
+      storageBucket: "pack-f76c3.firebasestorage.app",
+      messagingSenderId: "694325056042",
+      appId: "1:694325056042:web:aae383919a2ce159892953",
+      measurementId: "G-07WXQ7YQ4M"
+    };
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+
+    // change this list to the player/user ids you want to show
+    const USERS = ['zezo','lilly','asser','layan'];
+
+    const playersList = document.getElementById('playersList');
+
+    function timeAgo(ts) {
+      if (!ts) return 'never';
+      const d = Date.now() - Number(ts);
+      if (d < 1000*10) return 'just now';
+      const s = Math.floor(d/1000);
+      if (s < 60) return s + 's ago';
+      const m = Math.floor(s/60);
+      if (m < 60) return m + 'm ago';
+      const h = Math.floor(m/60);
+      if (h < 24) return h + 'h ago';
+      const days = Math.floor(h/24);
+      return days + 'd ago';
+    }
+
+    function friendlyDate(ts) {
+      if (!ts) return 'never';
+      try { const d = new Date(Number(ts)); return d.toLocaleString(); } catch(e){ return String(ts); }
+    }
+
+    // create DOM rows
+    const state = {};
+    USERS.forEach(u=>{
+      const row = document.createElement('div'); row.className = 'row'; row.id = `row-${u}`;
+      row.innerHTML = `<div class="left"><div class="dot gray" id="dot-${u}"></div><div><div class="name">${u}</div><div class="meta" id="meta-${u}"></div></div></div><div id="status-${u}"></div>`;
+      playersList.appendChild(row);
+      state[u] = { online:false, lastSeen:null };
+
+      // listen for presence
+      const presRef = db.ref(`presence/${u}`);
+      presRef.on('value', snap => {
+        const isOnline = snap.exists() && snap.val() !== null;
+        state[u].online = !!isOnline;
+        renderRow(u);
+      });
+
+      // listen for lastSeen (two possible locations we try)
+      const lastRef = db.ref(`lastSeen/${u}`);
+      lastRef.on('value', snap => {
+        const v = snap.val(); if (v) state[u].lastSeen = v; renderRow(u);
+      });
+      const altRef = db.ref(`users/${u}/lastActive`);
+      altRef.on('value', snap => { const v = snap.val(); if (v) state[u].lastSeen = v; renderRow(u); });
+
+      // small one-time fallback: read users/${u}/balance to detect existence
+    });
+
+    function renderRow(u) {
+      const online = state[u].online;
+      const lastSeen = state[u].lastSeen;
+      const dot = document.getElementById(`dot-${u}`);
+      const meta = document.getElementById(`meta-${u}`);
+      const statusEl = document.getElementById(`status-${u}`);
+      if (online) { dot.className = 'dot green'; statusEl.innerHTML = '<span class="now">now</span>'; meta.innerText = 'online'; }
+      else { dot.className = 'dot gray'; if (lastSeen) { statusEl.innerHTML = `<div>${timeAgo(lastSeen)}</div><div style="font-size:0.85rem;color:#778">(${friendlyDate(lastSeen)})</div>`; meta.innerText = 'last seen'; } else { statusEl.innerText = '—'; meta.innerText = 'never seen'; } }
+    }
+
+    document.getElementById('refreshBtn').addEventListener('click', async ()=>{
+      // fetch one-time snapshots for lastSeen locations (in case listeners missed)
+      for (const u of USERS) {
+        const snap = await db.ref(`lastSeen/${u}`).once('value'); if (snap.exists()) state[u].lastSeen = snap.val();
+        const alt = await db.ref(`users/${u}/lastActive`).once('value'); if (alt.exists()) state[u].lastSeen = Math.max(state[u].lastSeen||0, alt.val());
+        renderRow(u);
+      }
+    });
+
+    // initial render
+    USERS.forEach(u=>renderRow(u));
+  </script>
+  
+</body>
+</html>
